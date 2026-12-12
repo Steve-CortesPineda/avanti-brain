@@ -44,7 +44,7 @@ exec "$HOME/.local/bin/eve-bridge" serve
         return result.stdout
 
     def test_installer(self):
-        self.assertEqual(self.call("--version").strip(), "0.1.0")
+        self.assertEqual(self.call("--version").strip(), "0.2.0")
         self.call("install", code=1)
         self.assertEqual(self.cli.read_bytes(), SOURCE.read_bytes())
 
@@ -106,7 +106,7 @@ exec "$HOME/.local/bin/eve-bridge" serve
         lines.insert(1, '{"jsonrpc":"2.0","method":"notifications/initialized"}')
         replies = [json.loads(line)["result"] for line in
                    self.call("mcp", stdin="\n".join(lines)+"\n").splitlines()]
-        self.assertEqual(len(replies[1]["tools"]), 8)
+        self.assertEqual(len(replies[1]["tools"]), 14)
         self.assertIn("saved", replies[3]["content"][0]["text"])
         self.assertTrue(replies[4]["isError"])
 
@@ -131,3 +131,88 @@ exec "$HOME/.local/bin/eve-bridge" serve
         self.assertIn("Do not resubmit", replies[0]["content"][0]["text"])
         self.assertEqual(json.loads(replies[1]["content"][0]["text"])["pending"], 1)
         self.assertEqual(json.loads(self.call("sync", EVE_HOST="hub"))["confirmed"], 1)
+
+    def test_revision_conflict_and_deletion(self):
+        def read(*args):
+            return json.loads(self.call(*args))
+
+        key = ("atlas", "decision", "database")
+        first = read("remember", *key, "Use an embedded store")["revision"]
+        self.call("remember", *key, "Duplicate", code=1)
+        current = read("revise", *key, first, "Use a managed service")["revision"]
+        self.call("revise", *key, first, "Stale edit", code=1)
+        self.call("forget", *key, first, code=1)
+        self.assertEqual(read("recall", "atlas", "embedded")["entries"], [])
+        self.assertEqual(read("brief", "atlas")["entries"][0]["id"], current)
+        rows = read("history", *key)["entries"]
+        self.assertEqual([r["id"] for r in rows], [current, first])
+        self.assertEqual(rows[0]["previous"], first)
+        self.assertEqual(rows[0]["author"], "writer")
+        read("forget", *key, current)
+        for args in [("history", *key), ("brief", "atlas"), ("recall", "atlas", "managed")]:
+            self.assertEqual(read(*args)["entries"], [])
+
+    def test_project_and_inbox_isolation(self):
+        self.call("send", "atlas", "unrelated mailbox phrase")
+        self.call("remember", "other", "preference", "format", "unrelated preference")
+        self.call("save", "other", "unrelated checkpoint")
+        self.call("remember", "atlas", "preference", "format", "Short examples")
+        config = {"EVE_ALIASES": '{"at lass":"atlas"}'}
+        self.assertNotIn("unrelated", self.call("brief", "at lass", **config))
+        self.assertIn("Short examples", self.call("recall", "at lass", "short", **config))
+        self.assertEqual(json.loads(self.call("recall", "atlas", "unrelated"))["entries"], [])
+        self.call("remember", "at lass", "decision", "format", "ambiguous", code=1, **config)
+        self.call("recall", "atlas", "!!!", code=1)
+
+    def test_recall_old_v01_checkpoint_and_bounded_brief(self):
+        import sqlite3
+        folder = self.local / ".eve-bridge"
+        folder.mkdir()
+        db = sqlite3.connect(folder / "hub.sqlite3")
+        with db:
+            db.execute("CREATE TABLE entries(id TEXT PRIMARY KEY, kind TEXT, target TEXT,"
+                       "author TEXT, body TEXT, created TEXT)")
+            for i in range(30):
+                text = "café retry-limit" if i == 0 else "Build " + str(i)
+                db.execute("INSERT INTO entries VALUES(?,?,?,?,?,?)",
+                           (str(i), "save", "atlas", "agent", text, f"2025-01-{i+1:02d}"))
+        db.close()
+        window = json.loads(self.call("resume", "atlas"))["entries"]
+        self.assertEqual(len(window), 20)
+        self.assertFalse(any("retry" in item["body"] for item in window))
+        hits = json.loads(self.call("recall", "atlas", "LIMIT café retry"))["entries"]
+        self.assertEqual([row["id"] for row in hits], ["0"])
+        self.assertEqual(len(json.loads(self.call("recall", "atlas", "build"))["entries"]), 10)
+        for name in ("one", "two", "three"):
+            self.call("remember", "atlas", "lesson", name, "x"*600)
+        self.call("remember", "atlas", "procedure", "verify", "Run the test suite")
+        brief = json.loads(self.call("brief", "atlas"))
+        self.assertEqual(set(brief["omitted"]), {"lesson", "checkpoint"})
+        self.assertEqual(len(brief["entries"]), 5)
+        self.assertTrue(brief["entries"][0]["truncated"])
+        self.assertEqual(len(brief["entries"][0]["body"]), 400)
+        self.assertIn("Run the test suite", str(brief))
+
+    def test_offline_memory_never_replays_blindly(self):
+        self.env["EVE_HOST"] = "hub"
+        key = ("atlas", "decision", "engine")
+        rev = json.loads(self.call("remember", *key, "Initial"))["revision"]
+        self.call("revise", *key, rev, "Offline", FAKE="offline", code=1)
+        self.call("brief", "atlas", FAKE="offline", code=1)
+        self.assertEqual(json.loads(self.call("sync"))["confirmed"], 0)
+        self.call("revise", *key, rev, "New choice", EVE_AGENT="other")
+        self.call("revise", *key, rev, "Stale", code=1)
+        self.assertIn("New choice", self.call("brief", "atlas"))
+        self.assertFalse((self.local / ".eve-bridge/hub.sqlite3").exists())
+
+    def test_mcp_memory_on_fresh_process(self):
+        def invoke(name, **args):
+            line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": {"name": name, "arguments": args}})
+            result = json.loads(self.call("mcp", stdin=line+"\n"))["result"]
+            self.assertFalse(result.get("isError"))
+            return json.loads(result["content"][0]["text"])
+        saved = invoke("remember", project="atlas", kind="preference", key="style",
+                       text="Include a worked example")
+        brief = invoke("brief", project="atlas")
+        self.assertEqual(brief["entries"][0]["id"], saved["revision"])
