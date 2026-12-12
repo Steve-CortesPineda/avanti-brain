@@ -218,7 +218,7 @@ def transport(host, request):
     try:
         result = subprocess.run(
             ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6",
-             "-o", "StrictHostKeyChecking=yes", host, "~/.local/bin/eve-bridge serve"],
+             "-o", "StrictHostKeyChecking=yes", host, "~/.local/bin/avanti-brain serve"],
             input=json.dumps(request) + "\n", text=True, capture_output=True, timeout=20)
         if result.returncode:
             raise Offline("Check SSH, known hosts and the remote installation.")
@@ -374,7 +374,7 @@ def mcp():
             method = message["method"]
             if method == "initialize":
                 value = {"protocolVersion": PROTOCOL, "capabilities": {"tools": {}},
-                         "serverInfo": {"name": "eve-bridge", "version": VERSION}}
+                         "serverInfo": {"name": "avanti-brain", "version": VERSION}}
             elif method == "ping":
                 value = {}
             elif method == "tools/list":
@@ -402,7 +402,7 @@ def mcp():
 
 
 def install():
-    dest = Path.home() / ".local/bin/eve-bridge"
+    dest = Path.home() / ".local/bin/avanti-brain"
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.is_symlink() or dest.exists():
         raise Problem("Destination exists. Move it aside before installing.")

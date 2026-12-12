@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[1] / "eve_bridge.py"
+SOURCE = Path(__file__).resolve().parents[1] / "avanti_brain.py"
 
 
 class BridgeTest(unittest.TestCase):
@@ -19,7 +19,7 @@ class BridgeTest(unittest.TestCase):
         self.remote = self.base / "remote"
         self.env = {"HOME": str(self.local), "PATH": str(self.base) + os.pathsep + os.environ["PATH"],
                     "EVE_AGENT": "writer"}
-        self.cli = self.local / ".local/bin/eve-bridge"
+        self.cli = self.local / ".local/bin/avanti-brain"
         for home in (self.local, self.remote):
             subprocess.run([sys.executable, str(SOURCE), "install"],
                            env=dict(self.env, HOME=str(home)), check=True, capture_output=True)
@@ -29,10 +29,10 @@ class BridgeTest(unittest.TestCase):
 if [ "$FAKE" = malformed ]; then echo '{}'; exit; fi
 export HOME="$REMOTE"
 if [ "$FAKE" = lost ]; then
-    "$HOME/.local/bin/eve-bridge" serve >/dev/null
+    "$HOME/.local/bin/avanti-brain" serve >/dev/null
     exit 255
 fi
-exec "$HOME/.local/bin/eve-bridge" serve
+exec "$HOME/.local/bin/avanti-brain" serve
 """)
         fake.chmod(0o700)
 
